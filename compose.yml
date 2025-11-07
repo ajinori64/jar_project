@@ -1,0 +1,79 @@
+volumes:
+  php-fpm-socket:
+  db-store:
+  psysh-store:
+  vendor-store:
+  storage-store:
+services:
+  app:
+    build:
+      context: .
+      dockerfile: ./infra/docker/php/Dockerfile # 後ほど記述
+    container_name: jar-app
+    env_file:
+      - .env
+    volumes:
+      - type: volume # unixソケットのボリュームマウント
+        source: php-fpm-socket # マウントするボリュームの名前
+        target: /var/run/php-fpm # sourceにマウントする場所のパス
+        volume: # ボリュームに対するオプションを指定する
+          nocopy: true # コンテナ内のデータをコピーしない
+      - type: bind # Laravelのソースコードをバインドマウント
+        source: ./backend # マウント元(ホスト側)
+        target: /work/backend # マウントされるコンテナ
+      - type: volume # PsySHのボリュームマウント
+        source: psysh-store
+        target: /root/.config/psysh
+        volume:
+          nocopy: true
+      - vendor-store:/work/backend/vendor
+      - storage-store:/work/backend/storage/framework
+  web:
+    build:
+      context: .
+      dockerfile: ./infra/docker/nginx/Dockerfile
+    container_name: jar-web
+    env_file:
+      - .env
+    ports: # 公開用ポートのマッピング
+      - target: 80 # コンテナ内部のポート
+        published: ${WEB_PORT:-80} # 公開するポート${WEB_PORT}とnginxのポート80
+        protocol: tcp # ポートプロトコル
+        mode: host # 各ノード向けにホストポートを公開
+    volumes:
+      - type: volume # unixソケットのボリュームマウント
+        source: php-fpm-socket
+        target: /var/run/php-fpm
+        volume:
+          nocopy: true
+      - type: bind # Laravelのソースコードをバインドマウント
+        source: ./backend
+        target: /work/backend
+  db:
+    # mysql:8.0
+    build: 
+      context: .
+      dockerfile: ./infra/docker/mysql/Dockerfile
+    container_name: jar-db
+    env_file:
+      - .env
+    ports:
+      - target: 3306
+        published: ${DB_PORT:-3306}
+        protocol: tcp
+        mode: host
+    volumes:
+      - type: volume # Mysqlをボリュームマウント
+        source: db-store
+        target: /var/lib/mysql
+        volume:
+          nocopy: true
+  pma:
+    image: phpmyadmin/phpmyadmin
+    container_name: jar-pma
+    env_file:
+      - .env-pma.txt
+    depends_on:
+      - db
+    ports:
+      - "3030:80"
